@@ -39,6 +39,7 @@ def insert_en_title(titleurl, depth=1):
     }
     r = requests.get(titleurl, headers=headers)
     soup = BeautifulSoup(r.content, features='html5lib')
+    # print(soup.text)
     link_wikidata = soup.select_one('li#t-wikibase')
     if link_wikidata is None:
         print('No wikidata -', titleurl)
@@ -60,7 +61,6 @@ def insert_en_title(titleurl, depth=1):
         if depth <= 2:
             depth += 1
             sparql_get_hyperclass(wikidata_id, depth)
-
 
 def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: int = 1):
     """
@@ -114,7 +114,6 @@ def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: in
         conn.commit()
         print(('Q' + str(wikidata_id)).ljust(12), "Updated")
 
-
 def prepare_insert_articles(wikidata_id, langs):
     values = []
     for c,t in langs.items():
@@ -129,7 +128,7 @@ def sql_add_language_coord():
         sqlstr = f"UPDATE wiki.language SET coord_x={lexi['x']}, coord_y={lexi['y']} WHERE code='{lexi['l']}'"
         print(sqlstr)
         cursor.execute(sqlstr)
-    cursor.commit()
+    conn.commit()
 
 def sql_find_language_fix():
     cursor = conn.cursor()
@@ -151,7 +150,7 @@ def sql_find_language_fix():
                 sqlstr = f"UPDATE wiki.language SET langfix=N'{c[0]}' WHERE code='{row[0]}'"
                 print(sqlstr)
                 cursor.execute(sqlstr)
-                cursor.commit()
+                conn.commit()
 
 def sql_update_language_articles():
     cursor = conn.cursor()
@@ -161,7 +160,7 @@ def sql_update_language_articles():
             a = int(s[4].replace(',',''))
             sqlstr = f"UPDATE wiki.language SET articles={a} WHERE code='{s[3]}'"
             cursor.execute(sqlstr)
-    cursor.commit()
+    conn.commit()
 
 def sql_update_category_hexgram():
     hexgram = '䷀䷁䷂䷃䷄䷅䷆䷇䷈䷉䷊䷋䷌䷍䷎䷏䷐䷑䷒䷓䷔䷕䷖䷗䷘䷙䷚䷛䷜䷝䷞䷟䷠䷡䷢䷣䷤䷥䷦䷧䷨䷩䷪䷫䷬䷭䷮䷯䷰䷱䷲䷳䷴䷵䷶䷷䷸䷹䷺䷻䷼䷽䷾䷿'
@@ -169,7 +168,7 @@ def sql_update_category_hexgram():
     for i,h in enumerate(hexgram, start=1):
         sqlstr = f"UPDATE wiki.category SET hexgram=N'{h}' WHERE place='{i}'"
         cursor.execute(sqlstr)
-    cursor.commit()
+    conn.commit()
 
 
 def sparql_get_hyperclass(qid: int, depth: int = 0):
@@ -236,6 +235,7 @@ def sparql_get_hyperclass(qid: int, depth: int = 0):
 
     print("Depth:", depth)
 
+
 def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=None):
     """
     1. Query wikidata, select all hyponymes of the hypernym (hid), by given is_instance, n_subclass criteria, as `items_all`
@@ -249,24 +249,47 @@ def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=Non
     else:
         path += '/'.join(['wdt:P279?'] * n_subclass)
     path = path.rstrip('/')
+    all_items = []
+    offset = 0
+    retry_limit = 10
+    batch_size = 2500
+    while True:
+        sparql = f"""
+SELECT DISTINCT ?item WHERE {{
+    VALUES ?hypernym {{ wd:Q{hid} }}
+    ?item {path} ?hypernym;
+        wikibase:sitelinks ?linkCount.
+    FILTER (?linkCount >= 20)
+}} LIMIT {batch_size} OFFSET {offset}
+"""
+        for attempt in range(0, retry_limit):
+            try:
+                headers = {"Accept": "application/json", "User-Agent": "MyBot/0.1"}
+                r = requests.get(
+                    "https://query.wikidata.org/sparql",
+                    headers=headers,
+                    params={"query": sparql},
+                    timeout=600
+                )
+                r.raise_for_status()
+                res = r.json(strict=False)
+                break
+            except Exception as e:
+                print(f"Retry {attempt+1}/{retry_limit} for OFFSET {offset}: {e}")
+                time.sleep(attempt * 1)
+        else:
+            raise RuntimeError(f"Failed to fetch batch with OFFSET {offset} after {retry_limit} retries")
+        items_batch = [
+            int(b["item"]["value"].rsplit("/", 1)[-1].replace("Q", ""))
+            for b in res.get("results", {}).get("bindings", [])
+        ]
+        all_items.extend(items_batch)
+        print(f"Fetched {len(items_batch)} items (total so far: {len(all_items)})")
+        if not items_batch or len(items_batch) < batch_size:
+            break  # No more results
+        offset += batch_size
 
-    sparql = f"""
-    SELECT DISTINCT ?item WHERE {{
-      VALUES ?hypernym {{ wd:Q{hid} }}
-      ?item {path} ?hypernym;
-            wikibase:sitelinks ?linkCount.
-      FILTER (?linkCount >= 20)
-    }}
-    """
-    headers = {"Accept": "application/json", "User-Agent": "MyBot/0.1"}
-    r = requests.get("https://query.wikidata.org/sparql", headers=headers, params={"query": sparql})
-    r.raise_for_status()
-    res = r.json(strict=False)
-    items_all = []
-    for b in res['results']['bindings']:
-        item = b['item']['value'].split('Q')[1]
-        if item:
-            items_all.append(item)
+    items_all = [str(qid) for qid in all_items]
     for i in range(0,1000000,2000):
         items = items_all[i:i+2000]
         if len(items) == 0:
@@ -274,16 +297,10 @@ def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=Non
         sqlstr = f"UPDATE wiki.item SET hypernym = {hypernym} WHERE id IN ({','.join(items)[:-1]})"
         cursor = conn.cursor()
         cursor.execute(sqlstr)
-        cursor.commit()
+        conn.commit()
         sqlstr = f"SELECT id FROM wiki.item WHERE id IN ({','.join([str(i) for i in items])[:-1]})"
         cursor.execute(sqlstr)
         rs = [r[0] for r in cursor.fetchall()]
-        # with open('./sortitems.tsv', 'a', encoding='utf8') as f:
-        #     for b in res['results']['bindings']:
-        #         item = int(b['item']['value'].split('Q')[1])
-        #         if item not in rs:
-        #             f.write(f"{hypernym}\t{hid}\t{item}\n") #{b['linkCount']['value']} {b['article']['value'].replace(' ','_')}
-        #     f.write('\n')
         print(f'{len(rs)} of {len(items)} items hypernym updated as {hypernym} ({hid})')
     return len(rs)
 
@@ -352,6 +369,7 @@ def open_sparql_item_links():
                     print('Retry',retry,qid,str(e),sep='\t')
             time.sleep(0.8)
 
+
 def delete_by_en_title(en_title):
     sqlq = f"SELECT item FROM wiki.article WHERE language='en' AND title=N'{en_title}'"
     cursor = conn.cursor()
@@ -364,20 +382,20 @@ def delete_by_en_title(en_title):
     item = res[0][0]
     sqld = f"DELETE FROM wiki.article WHERE item = {item}"
     cursor.execute(sqld)
-    cursor.commit()
+    conn.commit()
     sqld = f"DELETE FROM wiki.item WHERE id = {item}"
     cursor.execute(sqld)
-    cursor.commit()
+    conn.commit()
     print('deleted', item, en_title)
 
 def delete_by_wikidata_id(item):
     cursor = conn.cursor()
     sqld = f"DELETE FROM wiki.article WHERE item = {item}"
     cursor.execute(sqld)
-    cursor.commit()
+    conn.commit()
     sqld = f"DELETE FROM wiki.item WHERE id = {item}"
     cursor.execute(sqld)
-    cursor.commit()
+    conn.commit()
     print('deleted', item)
 
 
