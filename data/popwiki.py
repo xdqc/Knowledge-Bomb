@@ -61,28 +61,57 @@ def insert_en_title(titleurl, depth=1):
             depth += 1
             sparql_get_hyperclass(wikidata_id, depth)
 
-def sql_insert_wiki(wikidata_id, langs, date_lastedit:str, depth=1):
+def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: int = 1):
+    """
+    Insert or update a Wikidata item and its multilingual Wikipedia titles in the SQL DB.
+    - wikidata_id: int (numeric, no 'Q')
+    - langs: dict of {lang_code: title}
+    - date_lastedit: str in format 'YYYY-MM-DD'
+    - depth: recursion depth
+    """
     cursor = conn.cursor()
-    cursor.execute(f"SELECT id,lang_count,edited_enwiki FROM wiki.item WHERE id = {wikidata_id}")
+    cursor.execute(
+        "SELECT id, lang_count, edited_enwiki FROM wiki.item WHERE id = ?",
+        (wikidata_id,)
+    )
     rs = cursor.fetchall()
     if len(rs) == 0:
-        sqlstr = f"INSERT INTO wiki.item VALUES ({wikidata_id}, {str(len(langs))}, NULL, GETDATE(), GETDATE(), '{date_lastedit}' )"
-        cursor.execute(sqlstr)
-        cursor.commit()
+        # Insert new item
+        cursor.execute(
+            """
+            INSERT INTO wiki.item (id, lang_count, edited_enwiki, created, updated, lastedit_enwiki)
+            VALUES (?, ?, NULL, GETDATE(), GETDATE(), ?)
+            """,
+            (wikidata_id, len(langs), date_lastedit)
+        )
+        conn.commit()
         cursor.execute(prepare_insert_articles(wikidata_id, langs))
-        cursor.commit()
-        print(('Q'+wikidata_id).ljust(12, ' '),'Created')
+        conn.commit()
+        print(('Q' + str(wikidata_id)).ljust(12), "Created")
         if depth > 1:
             with open('./sortitles.tsv', 'a', encoding='utf8') as f:
-                f.write(('Q'+wikidata_id).ljust(12, ' ')+'Created\t'+'https://en.wikipedia.org/wiki/'+langs['en'].replace(' ', '_').replace("''", "'")+'\n')
+                f.write(
+                    ('Q' + str(wikidata_id)).ljust(12) + " Created\t" +
+                    "https://en.wikipedia.org/wiki/" +
+                    langs['en'].replace(' ', '_').replace("''", "'") +
+                    "\n"
+                )
     elif rs[0][1] != len(langs) or str(rs[0][2])[:7] != date_lastedit[:7]:
-        cursor.execute(f"UPDATE wiki.item SET lang_count={str(len(langs))}, edited_enwiki='{date_lastedit}', updated=GETDATE() WHERE id={wikidata_id};")
-        cursor.commit()
-        cursor.execute(f"DELETE FROM wiki.article WHERE item = {wikidata_id};")
-        cursor.commit()
+        # Update item if language count or month of last edit changed
+        cursor.execute(
+            """
+            UPDATE wiki.item
+            SET lang_count=?, edited_enwiki=?, updated=GETDATE()
+            WHERE id=?
+            """,
+            (len(langs), date_lastedit, wikidata_id)
+        )
+        conn.commit()
+        cursor.execute("DELETE FROM wiki.article WHERE item = ?", (wikidata_id,))
+        conn.commit()
         cursor.execute(prepare_insert_articles(wikidata_id, langs))
-        cursor.commit()
-        print(('Q'+wikidata_id).ljust(12, ' '),'Updated')
+        conn.commit()
+        print(('Q' + str(wikidata_id)).ljust(12), "Updated")
 
 def prepare_insert_articles(wikidata_id, langs):
     values = []
