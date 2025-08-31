@@ -241,25 +241,28 @@ def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=Non
     1. Query wikidata, select all hyponymes of the hypernym (hid), by given is_instance, n_subclass criteria, as `items_all`
     2. Per every 2000 items batch, update wiki.item.hypernym. Items in wikidata are not necessarily in already in db
     """
-    sparql = """
-    SELECT DISTINCT ?item
-    WHERE {
-    VALUES ?hypernym {wd:Q"""+str(hid)+"""} 
-    ?item """ \
-    +(('wdt:P31?/' if is_instance else '') \
-    +('wdt:P279*' if n_subclass is None else ('wdt:P279?/'*n_subclass))).rstrip('/') \
-    +""" ?hypernym;
-     wikibase:sitelinks ?linkCount.
-    FILTER (?linkCount >= 20)
-    }"""
-    # ?article schema:about ?item .
-    # ?article schema:inLanguage "en" .
-    # ?article schema:isPartOf <https://en.wikipedia.org/> .
-    # SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-    items_all = []
-    headers = {'Accept':'application/json'}
-    r = requests.get('https://query.wikidata.org/sparql?query='+sparql, headers=headers)
+    path = ''
+    if is_instance:
+        path += 'wdt:P31?/'
+    if n_subclass is None:
+        path += 'wdt:P279*'
+    else:
+        path += '/'.join(['wdt:P279?'] * n_subclass)
+    path = path.rstrip('/')
+
+    sparql = f"""
+    SELECT DISTINCT ?item WHERE {{
+      VALUES ?hypernym {{ wd:Q{hid} }}
+      ?item {path} ?hypernym;
+            wikibase:sitelinks ?linkCount.
+      FILTER (?linkCount >= 20)
+    }}
+    """
+    headers = {"Accept": "application/json", "User-Agent": "MyBot/0.1"}
+    r = requests.get("https://query.wikidata.org/sparql", headers=headers, params={"query": sparql})
+    r.raise_for_status()
     res = r.json(strict=False)
+    items_all = []
     for b in res['results']['bindings']:
         item = b['item']['value'].split('Q')[1]
         if item:
