@@ -285,21 +285,28 @@ def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=Non
     return len(rs)
 
 def build_hypernym_grid(hypernym=None):
-    hypernyms = json.load(open('./hypernyms.json','r'))
+    hypernyms = json.load(open('./hypernyms.json', 'r', encoding='utf-8'))
     t0 = datetime.now()
     for h in hypernyms:
-        hlabel,hitem = h['hypernym'],h['queries'][0]['item']
+        hlabel, hitem = h['hypernym'], h['queries'][0]['item']
         for q in h['queries']:
             print(hlabel, hitem, q.values())
-            res,retry = None,0
+            res, retry = None, 0
             while res is None and retry < 20:
                 try:
-                    res = sparql_batch_hypernym_update(hitem, q['item'], q['or_instance'], q['subclass_deep'])
+                    res = sparql_batch_hypernym_update(
+                        hitem,
+                        q['item'],
+                        q['or_instance'],
+                        q['subclass_deep']
+                    )
                 except Exception as e:
-                    retry+=1
-                    print('Retry',retry,str(e))
+                    retry += 1
+                    print('Retry', retry, str(e))
+
         t1 = datetime.now()
-        print(t1-t0)
+        print(t1 - t0)
+
 
 def order_hyperitemss():
     hitems = {}
