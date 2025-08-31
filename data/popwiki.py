@@ -61,6 +61,7 @@ def insert_en_title(titleurl, depth=1):
             depth += 1
             sparql_get_hyperclass(wikidata_id, depth)
 
+
 def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: int = 1):
     """
     Insert or update a Wikidata item and its multilingual Wikipedia titles in the SQL DB.
@@ -79,7 +80,7 @@ def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: in
         # Insert new item
         cursor.execute(
             """
-            INSERT INTO wiki.item (id, lang_count, edited_enwiki, created, updated, lastedit_enwiki)
+            INSERT INTO wiki.item (id, lang_count, hypernym, created, updated, edited_enwiki)
             VALUES (?, ?, NULL, GETDATE(), GETDATE(), ?)
             """,
             (wikidata_id, len(langs), date_lastedit)
@@ -112,6 +113,7 @@ def sql_insert_wiki(wikidata_id: int, langs: dict, date_lastedit: str, depth: in
         cursor.execute(prepare_insert_articles(wikidata_id, langs))
         conn.commit()
         print(('Q' + str(wikidata_id)).ljust(12), "Updated")
+
 
 def prepare_insert_articles(wikidata_id, langs):
     values = []
@@ -170,50 +172,69 @@ def sql_update_category_hexgram():
     cursor.commit()
 
 
-def sparql_get_hyperclass(qid, depth=0):
-    sparql = """
-    SELECT * WHERE{
-    {
-        SELECT ?c ?cLabel ?article  {
-        VALUES (?i) {(wd:Q"""+str(qid)+""" )}
-        ?i wdt:P31 ?c .
-            ?article schema:about ?c .
-            ?article schema:inLanguage "en" .
-            ?article schema:isPartOf <https://en.wikipedia.org/> .
-        SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-        }
+def sparql_get_hyperclass(qid: int, depth: int = 0):
+    """
+    Fetch 'instance of' (P31) and 'subclass of' (P279) relations for a Wikidata item,
+    and recursively insert their English Wikipedia articles.
+    - qid: numeric Wikidata ID (e.g. 42, not 'Q42')
+    - depth: recursion depth
+    """
+    sparql = f"""
+    SELECT * WHERE {{
+      {{
+        SELECT ?c ?cLabel ?article {{
+          VALUES (?i) {{ (wd:Q{qid}) }}
+          ?i wdt:P31 ?c .
+          ?article schema:about ?c ;
+                   schema:inLanguage "en" ;
+                   schema:isPartOf <https://en.wikipedia.org/> .
+          SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
+        }}
+      }}
+      UNION
+      {{
+        SELECT ?s ?sLabel ?article {{
+          VALUES (?i) {{ (wd:Q{qid}) }}
+          ?i wdt:P279 ?s .
+          ?article schema:about ?s ;
+                   schema:inLanguage "en" ;
+                   schema:isPartOf <https://en.wikipedia.org/> .
+          SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }}
+        }}
+      }}
+    }}
+    """
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "MyWikidataBot/0.1 (your_email@example.com)"  # polite UA
     }
-    UNION
-    {
-        SELECT  ?s ?sLabel ?article {
-        VALUES (?i) {(wd:Q"""+str(qid)+""" )}
-        ?i wdt:P279 ?s .
-            ?article schema:about ?s .
-            ?article schema:inLanguage "en" .
-            ?article schema:isPartOf <https://en.wikipedia.org/> .
-        SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-        }
-    }
-    }"""
-    headers = {'Accept':'application/json'}
-    r = requests.get('https://query.wikidata.org/sparql?query='+sparql, headers=headers)
     try:
+        r = requests.get(
+            "https://query.wikidata.org/sparql",
+            headers=headers,
+            params={"query": sparql}
+        )
+        r.raise_for_status()
         res = r.json()
-        for b in (res['results']['bindings']):
-            if 'c' in b:
-                if b['c']['value'].split('Q')[1] != qid:
-                    instance_of = b['cLabel']['value']
-                    print(f'Q{qid}', 'is', 'instance_of', instance_of, sep='\t')
-                    insert_en_title(b['article']['value'], depth)
-            if 's' in b:
-                if b['s']['value'].split('Q')[1] != qid:
-                    subclass_of = b['sLabel']['value']
-                    print(f'Q{qid}', 'is', 'subclass_of', subclass_of, sep='\t')
-                    insert_en_title(b['article']['value'], depth)
-        print(depth)
     except Exception as e:
-        print(qid , e)
-        # sparql_get_hyperclass(qid, depth)
+        print(f"Q{qid} SPARQL error:", e)
+        return
+
+    for b in res.get("results", {}).get("bindings", []):
+        if "c" in b:
+            qid_target = int(b["c"]["value"].rsplit("/", 1)[-1].replace("Q", ""))
+            if qid_target != qid:
+                instance_of = b["cLabel"]["value"]
+                print(f"Q{qid}", "is", "instance_of", instance_of, sep="\t")
+                insert_en_title(b["article"]["value"], depth + 1)
+        if "s" in b:
+            qid_target = int(b["s"]["value"].rsplit("/", 1)[-1].replace("Q", ""))
+            if qid_target != qid:
+                subclass_of = b["sLabel"]["value"]
+                print(f"Q{qid}", "is", "subclass_of", subclass_of, sep="\t")
+                insert_en_title(b["article"]["value"], depth + 1)
+
+    print("Depth:", depth)
 
 def sparql_batch_hypernym_update(hypernym, hid, is_instance=True, n_subclass=None):
     """
