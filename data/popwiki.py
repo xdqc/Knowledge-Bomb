@@ -32,7 +32,12 @@ def insert_en_title(titleurl, depth=1):
     """
     Recursively insert wikidata item by given wikipedia article title and its hypernyms (3 levels up)
     """
-    r = requests.get(titleurl)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/122.0 Safari/537.36"
+    }
+    r = requests.get(titleurl, headers=headers)
     soup = BeautifulSoup(r.content, features='html5lib')
     link_wikidata = soup.select_one('li#t-wikibase')
     if link_wikidata is None:
