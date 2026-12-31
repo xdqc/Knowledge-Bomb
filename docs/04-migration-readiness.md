@@ -100,3 +100,34 @@ The current query layer uses SQL Server-specific syntax and behavior, and the
 checked-in SQL does not fully bootstrap the observed database. A destination
 adapter, schema migrations, and a reproducible dataset are future work; this
 baseline does not implement or certify them.
+
+## Soundex portability
+
+Soundex is not specific to SQL Server. PostgreSQL provides `soundex` through
+its [`fuzzystrmatch` extension](https://www.postgresql.org/docs/current/fuzzystrmatch.html),
+but matching results across engines is not guaranteed. SQL Server's
+[`SOUNDEX`](https://learn.microsoft.com/en-us/sql/t-sql/functions/soundex-transact-sql)
+is collation-sensitive and depends on its database compatibility level.
+PostgreSQL cautions that its Soundex implementation does not work well with
+UTF-8 multibyte text or non-English names.
+
+The current ingestion code calculates `wiki.article.soundexo` from
+`title_latin` and `soundexr` from its reverse. The application also calculates
+Soundex at query time and compares it with those stored codes to select
+distractor answers. Preserving the columns alone therefore does not guarantee
+equivalent behavior if the destination calculates different codes.
+
+Before switching engines:
+
+- Preserve the original `title_latin`, `soundexo`, and `soundexr` values.
+  Record the source SQL Server collation and compatibility level.
+- Compare SQL Server and destination results for the same title inputs and
+  their reverses, including empty strings, punctuation, and non-ASCII text.
+  Separately compare the source's stored codes with its freshly computed codes
+  so pre-existing differences are not mistaken for migration differences.
+- Check the resulting distractor selections and fallback behavior, not just
+  individual codes. If results differ, either implement and validate a
+  compatible calculation or explicitly approve a behavior change and a
+  consistent strategy for both stored and query-time codes.
+
+These comparisons are not included in the current aggregate baseline tool.
