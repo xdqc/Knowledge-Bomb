@@ -2,3 +2,6 @@ __pycache__/
 node_modules
 config.ini
 .env
+test-results/
+playwright-report/
+.tools/
