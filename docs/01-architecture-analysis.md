@@ -4,7 +4,9 @@ Knowledge Bomb is a multilingual knowledge-exploration system expressed as a
 quiz. It combines a curated Wikipedia/Wikidata corpus, a gameplay-oriented
 classification, adaptive question selection, and a visual knowledge profile.
 
-This document describes the existing architecture and its trade-offs. Database
+This document describes the original SQL Server architecture and its trade-offs.
+The application now uses a best-effort PostgreSQL adapter; see the
+[migration guide](04-migration-readiness.md). Database
 figures are observations from the local SQL Server database on 2026-12-31, not
 guarantees about production or future snapshots.
 

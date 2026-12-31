@@ -1,5 +1,5 @@
 import math, random
-from .query import Query
+from .query_postgres import Query
 
 class Quiz:
     ladder = [ # lvl,lo_langcount,hi_langcount,num_of_items

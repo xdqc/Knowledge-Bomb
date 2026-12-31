@@ -1,61 +1,71 @@
-# Database migration readiness
+# PostgreSQL migration
 
-This is an engine-neutral preparation plan, not a decision to migrate or a
-target-database design. The existing application continues to use SQL Server.
-See the [data model](03-data-model.md) for the observed schema and its known
-drift, and the [development guide](02-development.md) for setup and browser
-tests.
+The local `wiki_20250831.bacpac` snapshot has been imported into PostgreSQL 19.
+The [development guide](02-development.md) describes how to select the
+PostgreSQL application adapter. This is a **best-effort port**, not a
+certification of SQL Server behavioral equivalence or production readiness.
+See the [data model](03-data-model.md) for the original schema and its drift.
 
-## What is available
+## Import and verify
 
-- The browser suite exercises the application against its current database,
-  CDN dependencies, and live Wikidata.
-- [`migration_baseline.py`](../scripts/migration_baseline.py) collects
-  aggregate SQL Server counts and integrity observations without exporting
-  individual rows. Its queries are `SELECT` statements; use an authorized
-  read-only account because the script does not restrict account permissions.
-- The same script compares two version-1 JSON reports. It does not yet collect
-  metrics from another database engine.
+[`migrate_bacpac.py`](../scripts/migrate_bacpac.py) supports the five tables
+and BCP column types in this backup, not arbitrary BACPAC files. It imports the
+table data, primary/unique/foreign keys and supporting PostgreSQL indexes.
+It does not migrate SQL Server logins, users, permissions, or index options.
+It preserves the existing `wiki.title` snapshot rather than refreshing it.
 
-### Capture and compare
+Create a **new, empty** destination database using an authorized account, and
+configure libpq authentication separately (for example via `.pgpass`). From
+the repository root, an example is:
 
-Run these commands from the repository root with the Python dependencies and
-`SQL_READ` configured as described in the development guide:
-
-```powershell
-New-Item -ItemType Directory -Force .tools | Out-Null
-python .\scripts\migration_baseline.py capture --output .\.tools\baseline-before.json
-python .\scripts\migration_baseline.py capture --output .\.tools\baseline-after.json
-python .\scripts\migration_baseline.py compare .\.tools\baseline-before.json .\.tools\baseline-after.json
-python -m unittest discover -s tests -p test_migration_baseline.py -v
+```sh
+export PGHOST=localhost PGPORT=5432 PGUSER=wiki_rw PGDATABASE=wiki
+createdb -T template0 -E UTF8 wiki
+python3 scripts/migrate_bacpac.py .tools/wiki_20250831.bacpac --load
+psql -v ON_ERROR_STOP=1 -1 -f sql/postgres-routines.sql
+python3 scripts/migrate_bacpac.py .tools/wiki_20250831.bacpac --verify
 ```
 
-Capture writes a new UTF-8 file and refuses to overwrite an existing one.
-Omit `--output` to print the report to standard output. `.tools` is ignored
-by Git. Reports include the database name, collation, capture time, and
-aggregate counts, but not the connection string or individual data rows.
-Handle reports according to the sensitivity of the source environment.
+`createdb` fails if the database already exists. The importer creates the
+`wiki` schema transactionally and fails if that schema exists; it does not
+drop an existing database or schema. Use `--psql /path/to/psql` if `psql` is
+not on `PATH`. Running the importer without `--load` or `--verify` only
+checks the backup. The routine script installs functions separately.
 
-Compare prints `{}` and exits with status zero when all metrics match. It
-prints changed counts and exits nonzero when they differ; malformed or
-incompatible reports also fail. Capture metadata is not compared. The metrics
-and their exact SQL definitions are in the script. Version 1 covers:
+The load and verify modes calculate an order-independent SHA-256 sum and XOR
+of each encoded row and compare the results and row counts with PostgreSQL
+`COPY` output. This detects differences with high probability, but is not a
+substitute for independently validating the BCP decoder against SQL Server.
+Verification runs after the import commits; a failure leaves the database in
+place for investigation. Use a quiescent database for reliable results.
 
-- Row counts for the five observed `wiki` tables.
-- Missing category, item, language, and wide-title references; unassigned
-  item categories; and discrepancies in stored language and category counts.
-- Wide-title metadata discrepancies and duplicate article-key or language-code
-  groups. Duplicate metrics count groups, not excess rows.
+The local import verified all rows in all five tables, and all 15 metrics in
+the local aggregate baseline matched. The five browser tests passed against
+PostgreSQL. The local baseline is an ignored snapshot, not a reusable
+collector: [`migration_baseline.py`](../scripts/migration_baseline.py) and
+its corresponding test file are currently empty.
 
-These are **observations, not validity thresholds**: known nonzero counts
-exist in the source. A difference needs investigation rather than automatic
-repair. Counts can match even when individual rows or behaviors differ.
+## Routine and query differences
 
-Each metric is a separate query under the connection's default isolation level.
-The report is **not a guaranteed point-in-time snapshot** if the database
-changes during capture. Capture against a quiescent, authorized copy or arrange
-an appropriate consistent snapshot before treating the report as a migration
-gate. Record how consistency was established alongside the report.
+[`postgres-routines.sql`](../sql/postgres-routines.sql) ports the backup's
+three scalar functions and four procedures as PostgreSQL functions. Call them
+with `SELECT`, not `EXEC` or `CALL`. In particular:
+
+- `wiki.spcreatetabletitle()` **drops and rebuilds** `wiki.title`.
+- `wiki.spviewhierarchy()` updates category counts, ordering, and Hilbert
+  metadata; `wiki.spviewlanguageranking()` updates language ranks.
+- `wiki.spviewitemsonladder()` returns the ladder from the BACPAC; some
+  ranges differ from the checked-in SQL Server procedure and game ladder.
+- `dbo.removepattern()` supports the two patterns used by the hierarchy
+  routine, not arbitrary SQL Server `PATINDEX` patterns; others raise an error.
+
+Review these functions before running them. They are best-effort equivalents:
+PostgreSQL collation, Unicode length rules, ordering, formatting, and routine
+result semantics can differ. The PostgreSQL question adapter uses each
+answer's **stored** Soundex codes for distractors instead of recalculating
+SQL Server Soundex. It ensures the correct title is included, but exact
+distractor distribution and SQL Server parity remain unverified. The
+data-maintenance script still targets SQL Server.
 
 ## Migration gates
 
@@ -96,10 +106,8 @@ gate. Record how consistency was established alongside the report.
    decision. Do not delete the source or run maintenance procedures as part of
    the readiness checks.
 
-The current query layer uses SQL Server-specific syntax and behavior, and the
-checked-in SQL does not fully bootstrap the observed database. A destination
-adapter, schema migrations, and a reproducible dataset are future work; this
-baseline does not implement or certify them.
+The application now uses PostgreSQL only. Full equivalence, a reproducible
+data-refresh pipeline, and a production cutover decision remain future work.
 
 ## Soundex portability
 
@@ -112,10 +120,9 @@ PostgreSQL cautions that its Soundex implementation does not work well with
 UTF-8 multibyte text or non-English names.
 
 The current ingestion code calculates `wiki.article.soundexo` from
-`title_latin` and `soundexr` from its reverse. The application also calculates
-Soundex at query time and compares it with those stored codes to select
-distractor answers. Preserving the columns alone therefore does not guarantee
-equivalent behavior if the destination calculates different codes.
+`title_latin` and `soundexr` from its reverse. The former SQL Server adapter
+recalculated Soundex at query time; the PostgreSQL adapter uses the answer's stored
+codes. Preserving the columns alone does not guarantee equivalent behavior.
 
 Before switching engines:
 
@@ -130,4 +137,4 @@ Before switching engines:
   compatible calculation or explicitly approve a behavior change and a
   consistent strategy for both stored and query-time codes.
 
-These comparisons are not included in the current aggregate baseline tool.
+These Soundex comparisons are not yet automated.
