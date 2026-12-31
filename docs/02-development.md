@@ -108,6 +108,9 @@ localhost. The Flask development server is not intended for production.
 The heartbeat does not perform a database query. PostgreSQL is checked when a
 database-backed route is called.
 
+Requests with missing fields, wrong types, out-of-range values, or unknown
+language codes receive a `400` response.
+
 ## Frontend changes
 
 [`www/index.html`](../www/index.html) loads

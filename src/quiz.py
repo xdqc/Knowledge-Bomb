@@ -42,6 +42,10 @@ class Quiz:
         return Query.get_language_names(lang) if lang else Query.get_languages()
 
     @classmethod
+    def language_exists(cls, code):
+        return Query.language_exists(code)
+
+    @classmethod
     def get_hypernyms(cls, qlang, alang):
         return Query.get_hypernyms(qlang, alang)
 

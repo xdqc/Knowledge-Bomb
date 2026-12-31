@@ -27,6 +27,10 @@ class Query:
         return [dict(zip(keys, row)) for row in rows]
 
     @classmethod
+    def language_exists(cls, code):
+        return bool(cls.execute('SELECT 1 FROM wiki.language WHERE code = %s', (code,)))
+
+    @classmethod
     def get_language_names(cls, lang):
         rows = cls.execute("""
             SELECT l.code,
