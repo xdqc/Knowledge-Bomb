@@ -89,16 +89,16 @@ class Query:
         ) i
         CROSS APPLY (
             SELECT item, title FROM wiki.article
-            WHERE language = '{qlang}' AND item = i.id) q
+            WHERE language = CAST(? AS varchar(20)) AND item = i.id) q
         CROSS APPLY (
             SELECT item, title FROM wiki.article
             WHERE language = 'en' AND item = i.id) q_en
         CROSS APPLY (
             SELECT item, title, title_latin FROM wiki.article 
-            WHERE language = '{alang}' AND item = i.id) a
+            WHERE language = CAST(? AS varchar(20)) AND item = i.id) a
         ORDER BY NEWID()
         """
-        params = [lv[1], lv[2]]
+        params = [lv[1], lv[2], qlang, alang]
         result = None
         cursor = None
         try:
@@ -120,7 +120,7 @@ class Query:
             SELECT TOP (?) 
               title, LOG(ABS(item - ?)+1) * (ABS(CHECKSUM(NewId())) % 31 + 1) r
             FROM wiki.article
-            WHERE language = '{alang}'
+            WHERE language = CAST(? AS varchar(20))
               AND (soundexo = SOUNDEX(?) AND soundexo <> '0000')
             ORDER BY r) a
           UNION
@@ -128,7 +128,7 @@ class Query:
             SELECT TOP (?) 
               title, LOG(ABS(item - ?)+1) * (ABS(CHECKSUM(NewId())) % 255 + 1) r
             FROM wiki.article
-            WHERE language = '{alang}'
+            WHERE language = CAST(? AS varchar(20))
               AND (soundexr = SOUNDEX(REVERSE(?)) )
             ORDER BY r) b 
         ) u
@@ -137,7 +137,7 @@ class Query:
         params = [num,item,alang,a_title_latin]*2
         cursor = cls.conn.cursor()
         result = [] 
-        for r in cursor.execute(sqlstr, [num,item,a_title_latin]*2).fetchall():
+        for r in cursor.execute(sqlstr, params).fetchall():
             if r[0] not in result: # order should be preserved and no duplicate
                 result.append(r[0])
         if len(result) < num:
@@ -172,13 +172,13 @@ class Query:
             -- JOIN wiki.category c on c.item=i.hypernym
             CROSS APPLY (
                 SELECT item, title FROM wiki.article
-                WHERE language = '{qlang}' AND item = i.id) q
+                WHERE language = CAST(? AS varchar(20)) AND item = i.id) q
             OUTER APPLY (
                 SELECT item, title FROM wiki.article
                 WHERE language = 'en' AND item = i.id) q_en
             {'CROSS' if has_answer else 'OUTER'} APPLY (
                 SELECT item, title, title_latin FROM wiki.article
-                WHERE language = '{alang}' AND item = i.id) a
+                WHERE language = CAST(? AS varchar(20)) AND item = i.id) a
             ORDER BY NEWID()
         ) q
         UNION ALL
@@ -200,12 +200,12 @@ class Query:
             -- JOIN wiki.category c on c.item=i.hypernym
             CROSS APPLY (
                 SELECT item, title FROM wiki.article 
-                WHERE language = '{alang}' AND item = i.id) a
+                WHERE language = CAST(? AS varchar(20)) AND item = i.id) a
             ORDER BY NEWID()
         ) c
         ORDER BY pos
         """ #TODO: optimize true randomization performance on heterogeneous index
-        params = [lv[1], lv[2], int(lv[1]*0.4), int(lv[2]*2)]
+        params = [lv[1], lv[2], qlang, alang, int(lv[1]*0.4), int(lv[2]*2), alang]
         result = None
         cursor = None
         try:

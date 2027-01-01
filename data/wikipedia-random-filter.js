@@ -18,11 +18,9 @@
     }
 
     const langCount = document.querySelectorAll('li.interlanguage-link').length + 1;
-    const isDisputed = !!document.querySelector('table.box-Disputed, table.box-More_citations_needed');
     if (langCount < 20 ||
         document.querySelector('table.biography, table.geography, table.biota, table.vevent, table.ib-settlement, table.ib-country, table.ib-former-subdiv, table.sidebar-games-events') ||
-        document.querySelector('span#coordinates') ||
-        isDisputed
+        document.querySelector('span#coordinates')
     ) {
         next();
     } else {
@@ -56,7 +54,7 @@
                                   //'Preceded by', 'Followed by', 'Founder', 'Founded', 'Formation', 'Abolition', 'Inaugurated',
         const tocStop = new Set(['Medal table', 'Medal summary', 'Qualified teams', 'Group A', 'Group 1', 'Division I', 'Matches', 'The match', 'Squads', 'Winners and nominees', 'Fixtures and results',
                          'Semi-finals', 'Championship', 'Match conditions', 'World Group', 'Final round', 'Final ranking', 'Results and standings',
-                         'Life', 'Personal life', 'Life and work', 'Early life', 'Later life', 'Biography and work', 'Biography', 'Bibliography', 'Career', 'Debate regarding his life and works',
+                         'Life', 'Personal life', 'Life and work', 'Early life', 'Later life', 'Biography and work', 'Biography', 'Career', 'Debate regarding his life and works',
                          'Holidays and observances', 'Neighbourhoods']);
         const cateStop = new Set(["1st-century Romans", "16th-century Christian texts",
                                   "2010 censuses", "2020 censuses", "2021 deaths", "2022 deaths", "2023 deaths", "2024 deaths", "2025 deaths", "20th-century American astronomers",
@@ -139,7 +137,7 @@
         if (//!dryTitle ||
             !firstPar ||
             Array.from(document.querySelectorAll('table.infobox th,table.infobox td, table.succession-box th')).some(th => infoStop.has(th.textContent.trim().replace('&nbsp;',' ').replace(/\:$/g, ''))) ||
-            Array.from(document.querySelectorAll('span.mw-headline')).some(t => tocStop.has(t.id)) ||
+            Array.from(document.querySelectorAll('.mw-heading > h2, .mw-heading > h3, .mw-heading > h4, .mw-heading > h5, .mw-heading > h6')).some(t => tocStop.has(t.id)) ||
             Array.from(document.querySelectorAll('a[title^=Category]')).some(a => cateStop.has(a.textContent)) ||
             titleStop.some(s => dryTitle.startsWith(s) || dryTitle.endsWith(s)) ||
             !!firstPar.textContent.replace(/(\r\n|\n|\r)/gm, '').match(/( \(?municipality\)?( located)? (in|of) | \(?district\)?( located)? (in|of) | a \(?village\)? | a \(?town\)? | \(?city\)? in | comune of | volcano in | subregion of | surname of | son of | name,? given )/gm) ||

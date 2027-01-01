@@ -531,7 +531,7 @@ tbdws = [
 'List of pasta',
 'List of philosophical problems',
 'List of philosophies',
-'List of rock formations'
+'List of rock formations',
 'List of seas',
 'List of schools of philosophy',
 'List of space facilities',

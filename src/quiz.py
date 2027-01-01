@@ -1,5 +1,5 @@
 import math, random
-from .query import Query
+from .query_postgres import Query
 
 class Quiz:
     ladder = [ # lvl,lo_langcount,hi_langcount,num_of_items
@@ -40,6 +40,10 @@ class Quiz:
     @classmethod
     def get_languages(cls, lang):
         return Query.get_language_names(lang) if lang else Query.get_languages()
+
+    @classmethod
+    def language_exists(cls, code):
+        return Query.language_exists(code)
 
     @classmethod
     def get_hypernyms(cls, qlang, alang):
@@ -97,7 +101,7 @@ class Quiz:
                 choices = [s for s in choices if s[-4:]!=a_title[-4:] and s[:5]!=a_title[:5]]
                 if len(choices) < difficulty-1:
                     choices = list(set(choices + Query.get_similar_titles(q_id, a_title_latin, alang, difficulty)[1:]))
-                choices = random.sample(choices, difficulty-1)
+                choices = random.sample(choices, min(difficulty-1, len(choices)))
                 choices.append(a_title)
                 random.shuffle(choices)
                 answer = choices.index(a_title)

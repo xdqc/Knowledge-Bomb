@@ -1,5 +1,7 @@
 environs==9.3.2
 flask==2.0.2
+Werkzeug==2.0.3
 flask-limiter==2.0.2
-pyodbc==4.0.31
+marshmallow<4
+psycopg[binary]==3.2.13
 requests
